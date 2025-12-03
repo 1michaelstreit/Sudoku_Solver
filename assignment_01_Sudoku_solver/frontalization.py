@@ -27,13 +27,17 @@ def find_edges(image):
     """
     # BEGIN YOUR CODE
 
-    # edges =
+    # enhance local image constrast, create a clahe object (contrast limited adaptive histogram equalization)
+    clahe = cv2.createCLAHE(clipLimit=1.0, tileGridSize=(16,16))
+    cl1 = clahe.apply(image)
+    edges = cv2.adaptiveThreshold(cl1, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 12)
+
+    return edges
+
     
-    # return edges
-    
+
     # END YOUR CODE
     
-    raise NotImplementedError
 
 
 def highlight_edges(edges):
@@ -45,13 +49,14 @@ def highlight_edges(edges):
     """
     # BEGIN YOUR CODE
 
-    # highlited_edges =
+
+    kernel = np.ones((3, 3), np.uint8)
+    # perform closing (dilation followed by erosion ) closing small holes inside foreground objects
+    highlighted_edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel) 
     
-    # return highlited_edges
+    return highlighted_edges
     
     # END YOUR CODE
-
-    raise NotImplementedError
 
 
 def find_contours(edges):
@@ -63,13 +68,11 @@ def find_contours(edges):
     """
     # BEGIN YOUR CODE
 
-    # contours =
-    
-    # return contours
+    # retrive extreme outer contours, keep only end points of segments
+    contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return contours
     
     # END YOUR CODE
-
-    raise NotImplementedError
 
 
 def get_max_contour(contours):
@@ -81,13 +84,12 @@ def get_max_contour(contours):
     """
     # BEGIN YOUR CODE
 
-    # max_contour =
-    
-    # return max_contour
-    
-    # END YOUR CODE
+    # find contour of the largest area
+    max_contour = max(contours, key=cv2.contourArea)
 
-    raise NotImplementedError
+    return max_contour
+
+    # END YOUR CODE
 
 
 def order_corners(corners):
@@ -99,19 +101,19 @@ def order_corners(corners):
     """
     # BEGIN YOUR CODE
 
-    # top_left =
-    # top_right =
-    # bottom_right =
-    # bottom_left =
+    sum_corners = corners.sum(axis=1)
+    diff_corners = np.diff(corners, axis=1)
 
-    # ordered_corners = np.array([top_left, top_right, bottom_right, bottom_left])
+    top_left = corners[np.argmin(sum_corners)]
+    top_right = corners[np.argmin(diff_corners)]
+    bottom_right = corners[np.argmax(sum_corners)]
+    bottom_left = corners[np.argmax(diff_corners)]
+
+    ordered_corners = np.array([top_left, top_right, bottom_right, bottom_left])
     
-    # return ordered_corners
+    return ordered_corners
     
     # END YOUR CODE
-    
-    raise NotImplementedError
-
 
 def find_corners(contour, epsilon=0.42):
     """
@@ -124,24 +126,31 @@ def find_corners(contour, epsilon=0.42):
     """
     # BEGIN YOUR CODE
 
-    # corners =
+    for _ in range(20):
+        perimeter = cv2.arcLength(contour, True)
+        # calculate pixel based epsilon
+        epsilon_auto = perimeter * epsilon
 
-    # # to avoid errors
-    # if len(corners) != 4:
-    #     corners += np.array([[0, 0],
-    #                          [0, 1],
-    #                          [1, 0],
-    #                          [1, 1]])
-    #     corners = corners[:4]
+        # approximate the contour with another contour with less vertices so that the distance between them 
+        # is less or equal to the specified precision. It uses the Douglas-Peucker algorithm 
+        approx = cv2.approxPolyDP(contour, epsilon_auto, True)
 
-    # ordered_corners = order_corners(corners)
+        if len(approx) == 4:
+            corners = approx.reshape(4, 2)
+            ordered_corners = order_corners(corners)
+            #print(f"Perimeter: {perimeter}, Epsilon_auto: {epsilon_auto}")
+            return ordered_corners
+        
+        # dynamically adjust epsilon
+        elif len(approx) > 4:
+            epsilon += 0.005
 
-    # return ordered_corners
-    
+        else:
+            return None
+
+    return None
+        
     # END YOUR CODE
-
-    raise NotImplementedError
-
 
 def rescale_image(image, scale=0.42):
     """
@@ -153,14 +162,18 @@ def rescale_image(image, scale=0.42):
     """
     # BEGIN YOUR CODE
 
-    # rescaled_image =
+    height, width = image.shape[:2]
+    newWidth = int(width * scale)
+    newHeight = int(height * scale)
+
+    rescaledImg = cv2.resize(image, (newWidth, newHeight), interpolation=cv2.INTER_AREA)
+    if rescaledImg.dtype != np.uint8:
+        rescaledImg = cv2.normalize(rescaledImg, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     
-    # return rescaled_image
+    return rescaledImg
     
     # END YOUR CODE
     
-    raise NotImplementedError
-
 
 def gaussian_blur(image, sigma):
     """
@@ -172,13 +185,17 @@ def gaussian_blur(image, sigma):
     """
     # BEGIN YOUR CODE
 
-    # blurred_image =
+    # use gaussian blurring to remove gaussian noise
+    # define kernel size and std. deviation
+    blurred_img = cv2.GaussianBlur(image, (5, 5), sigma)
+
+    if blurred_img.dtype != np.uint8:
+        blurred_img = cv2.normalize(blurred_img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     
-    # return blurred_image
-    
+    return blurred_img
+
     # END YOUR CODE
 
-    raise NotImplementedError
 
 
 def distance(point1, point2):
@@ -191,13 +208,11 @@ def distance(point1, point2):
     """
     # BEGIN YOUR CODE
 
-    # distance =
-
-    # return distance
+    distance = np.sqrt(np.sum((point1 - point2) ** 2))
+    
+    return distance
     
     # END YOUR CODE
-
-    raise NotImplementedError
 
 
 def frontalize_image(image, ordered_corners):
@@ -213,25 +228,32 @@ def frontalize_image(image, ordered_corners):
 
     # BEGIN YOUR CODE
 
-    # # the side length of the Sudoku grid based on distances between corners
-    # side =
+    width_top = distance(top_left, top_right)
+    height_right = distance(top_right, bottom_right)
+    width_bottom = distance(bottom_left, bottom_right)
+    height_left = distance(top_left, bottom_left)
 
-    # # what are the 4 target (destination) points?
-    # destination_points =
+    # the side length of the Sudoku grid based on distances between corners
+    side = int(max(width_top, width_bottom, height_left, height_right))
 
-    # # perspective transformation matrix
-    # transform_matrix =
+    # what are the 4 target (destination) points?
+    destination_points = np.array(
+        [[0, 0],
+        [side - 1, 0],
+        [side - 1, side - 1],
+        [0, side - 1]], dtype="float32")
+    
+    # perspective transformation matrix
+    transform_matrix = cv2.getPerspectiveTransform(ordered_corners.astype("float32"), destination_points)
 
-    # # image warped using the found perspective transformation matrix
-    # warped_image =
+    # image warped using the found perspective transformation matrix
+    warped_image = cv2.warpPerspective(image, transform_matrix, (side, side))
 
-    # assert warped_image.shape[0] == warped_image.shape[1], "height and width of the warped image must be equal"
+    assert warped_image.shape[0] == warped_image.shape[1], "height and width of the warped image must be equal"
 
-    # return warped_image
+    return warped_image
 
     # END YOUR CODE
-
-    raise NotImplementedError
 
 
 def show_frontalized_images(image_paths, pipeline, figsize=(16, 12)):
